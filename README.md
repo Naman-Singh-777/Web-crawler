@@ -1,28 +1,39 @@
 # Web-crawler
 
-A small Python notebook that reads a website's sitemap, fetches every page listed in it, and saves the email addresses it finds to a CSV file. It was written in Google Colab and is set up for the Thapar University sitemap (`https://thapar.edu/sitemap.xml`).
+A command-line crawler that reads a site's sitemap, fetches every page it lists, and writes one CSV row per page with the status code, the page title, and any matches for a regular expression you give it.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Naman-Singh-777/Web-crawler/blob/main/web_crawling_mt.ipynb)
+```
+pip install -r requirements.txt
+python crawler.py https://example.com/sitemap.xml --out results.csv
+python crawler.py https://example.com/sitemap.xml --pattern "v\d+\.\d+" --workers 4 --delay 1
+```
 
-## What it does
+## How it behaves
 
-1. Downloads `sitemap.xml` with `requests` and reads the `<loc>` entries with BeautifulSoup. For the Thapar sitemap that gives 4,342 URLs.
-2. Fetches the pages one at a time with `requests-html`.
-3. Runs an email regex over each page's HTML and keeps the unique matches in a set.
-4. Writes the set to `Emails.csv` with pandas.
+- It reads a plain sitemap or a sitemap index, follows child sitemaps up to three levels deep, and removes duplicate URLs.
+- It fetches `robots.txt` once per site and skips disallowed pages. A 404 for `robots.txt` allows everything. A 401, 403, 5xx or network error blocks the whole site, so a flaky `robots.txt` never leads to crawling pages the owner may have disallowed. There is deliberately no switch to ignore it.
+- Requests to the same host are spaced at least `--delay` seconds apart, even with several workers running.
+- Connection errors and 429, 500, 502, 503 and 504 responses are retried with exponential backoff. A page that still fails gets a row with the error message instead of stopping the run.
+- `--workers` sets the number of parallel threads. Each thread has its own `requests` session, and rows come out in sitemap order.
+- Only responses with an HTML content type are parsed. The title comes from BeautifulSoup, and the regular expression runs over the raw HTML.
 
-## Running it
+Options: `--out`, `--workers` (1 to 32, default 4), `--delay` (default 1.0), `--timeout` (default 10), `--retries` (default 3), `--pattern`, `--limit`.
 
-Open the notebook in Colab with the badge above and run the cells in order. To crawl a different site, change the URL passed to `get_urls_of_xml`. The pip cell installs `requests-html` and `bs4`. The `re` and `request` installs in that cell fail and can be skipped, because `re` ships with Python and `requests` is already installed in Colab.
+## Tests
 
-## Limitations
+```
+pip install -r requirements-dev.txt
+pytest
+```
 
-- It is sequential. Despite the `mt` in the file name, nothing runs in parallel. The saved run managed about one page per second.
-- The saved output shows a run that was stopped by hand at 403 of 4,342 pages, so the notebook has no complete result.
-- There is no rate limiting, no retry logic, and no `robots.txt` check.
-- Every regex match goes through `.replace("-", "")`, so addresses that contain a hyphen are altered.
-- There are no tests.
+The tests run offline against a fake session. They cover sitemap parsing, retries and backoff, the per-host delay, `robots.txt` handling, CSV output, the command line, and a check that two workers really do run at the same time. GitHub Actions runs them on every push.
 
-## Responsible use
+## Limits
 
-Email addresses are personal data. Only run this against sites you have permission to crawl, and do not use the output for unsolicited mail.
+- It does not read `.xml.gz` sitemaps, log in, run JavaScript, or follow links found on pages. It only visits URLs listed in the sitemap.
+- The `Crawl-delay` line in `robots.txt` is ignored. Use `--delay` instead.
+- The crawler is meant for sites you have permission to crawl. Collecting personal data such as email addresses from a site is not something this tool is for, so the example pattern above matches version numbers.
+
+## The original notebook
+
+`web_crawling_mt.ipynb` is the first version, a Colab notebook that visited the Thapar sitemap one page at a time and collected email addresses. It had no `robots.txt` check, no retries, and it removed hyphens from every match, which broke addresses that contained one. Its saved output shows a run stopped by hand at 403 of 4,342 pages. It is kept for reference, and `crawler.py` replaces it.
